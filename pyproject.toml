@@ -1,0 +1,43 @@
+[project]
+name = "fashion-recommender"
+version = "0.1.0"
+description = "Two-stage fashion recommender on the H&M dataset: candidate generation + LightGBM ranking"
+readme = "README.md"
+authors = [
+    { name = "julioalumbro", email = "jalumbr1@umd.edu" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "implicit>=0.7.3",
+    "kaggle>=2.2.6",
+    "lightgbm>=4.7.0",
+    "numpy>=2.5.5",
+    "polars>=2.2.0",
+    "pyarrow>=27.0.0",
+    "scikit-learn>=1.10.0",
+    "scipy>=1.18.1",
+]
+
+[project.scripts]
+fashion-recommender = "fashion_recommender:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
