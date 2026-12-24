@@ -2,13 +2,13 @@
 
 A two-stage recommender for the [H&M Personalized Fashion Recommendations](https://www.kaggle.com/competitions/h-and-m-personalized-fashion-recommendations) dataset: 31M real purchases from 1.4M customers. Given a customer's history, it predicts the 12 items they're most likely to buy next week.
 
-**Stack:** Python 3.12 · Polars · LightGBM · implicit (ALS) · pytest · uv
+**Stack:** Python 3.12 · Polars · LightGBM · pytest · uv
 
 ## Approach
 
 1. **Baselines:** trending items, and each customer's own recent purchases. The real model has to beat these.
-2. **Candidate generation** *(next)*: about 100 plausible items per customer from repurchases, trending items, items often bought together, and collaborative filtering.
-3. **Ranking** *(next)*: a LightGBM ranker scores candidates using customer, item and customer-item features.
+2. **Candidate generation:** about 83 plausible items per customer from four sources (repurchases, other colors of bought products, items bought together, trending by age).
+3. **Ranking:** a LightGBM LambdaRank model reorders the candidates using 47 customer, item and customer-item features.
 4. **v2:** CLIP image embeddings for visual similarity.
 
 **Evaluation:** a strictly time-based split. Train on everything before the final week, predict that week, and score with MAP@12 (the competition metric) plus Recall@12. A random split would leak future purchases into training.
@@ -33,3 +33,35 @@ uv run pytest
 | Repurchase + popular | 0.02628 | 0.0409 |
 
 Validation week: 2020-09-16 → 2020-09-22, with 68,984 customers who made a purchase. Training data: 31.5M purchases before that week.
+
+## Stage 1: candidate generation
+
+Four sources, each built strictly from data before the cutoff (a test rewrites all future rows and checks that candidates don't change). Validation week: 68,984 customers, 213,728 purchases to find.
+
+| Source | Avg per customer | Recall alone | Cumulative recall | Time |
+|---|---|---|---|---|
+| Repurchase (last 26 weeks) | 11.8 | 3.1% | 3.1% | 0.1s |
+| Same product, other colors | 10.8 | 2.3% | 4.9% | 0.2s |
+| Bought together (P(B\|A), same-day baskets) | 17.6 | 3.4% | 6.2% | 0.4s |
+| Trending by age bucket | 50.0 | 7.3% | 12.7% | 0.2s |
+| ~~ALS collaborative filtering~~ (removed) | 14.3 | 1.5% | 13.1% | 42.6s |
+
+**Ceiling:** a perfect ranker over these ~83 candidates would score MAP@12 = **0.146**, against a best baseline of 0.026.
+
+Quotas were set by measurement: an even ×2 scale-up reaches 14.9% recall, but most of the gain comes from the cheap sources, so they got the extra room. **ALS was tried and removed.** It was about 400× slower than the other sources combined and added only 0.5 points of candidate recall. In the ranker it made no difference: an ablation without its candidates and features scored MAP@12 0.03511 vs 0.03508. Removing it cut a full training run from 709s to 187s.
+
+## Stage 2: LightGBM LambdaRank ranker
+
+Trained on 4 prior weeks (Aug 19 – Sep 15). Each week generates candidates at the week's start, computes 47 features from data before it, and labels which candidates were bought. All positives are kept, plus 20% of negatives (1.6M training rows). The model is evaluated on every candidate (5.7M rows) for the held-out week. A full run takes about 3 minutes.
+
+| Model | MAP@12 | Recall@12 |
+|---|---|---|
+| Popular (last 7 days) | 0.00875 | 2.29% |
+| Repurchase + popular | 0.02628 | 4.09% |
+| **LightGBM ranker** | **0.03547** | **5.79%** |
+| *Ceiling (perfect ranker over these candidates)* | *0.14609* | |
+
+- The ranker beats the strongest baseline by **35%** (MAP@12 0.0263 → 0.0355).
+- **Noise floor:** essentially the same model scored 0.03511 and 0.03547 in two runs, because random negative sampling picks different training rows. Differences smaller than about 0.0005 shouldn't be read as real improvements.
+- **Top features by gain:** department (16.0%), days since the customer bought this item (10.2%), repurchase score (8.8%), yesterday's sales (6.4%), days since the customer last shopped (5.7%). Recency and momentum dominate, which fits a trend-driven fashion business.
+- Validation here is the final week of the released data, not Kaggle's hidden test week, so these numbers show progress against our own baselines and aren't directly comparable to leaderboard scores.

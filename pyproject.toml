@@ -8,7 +8,6 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "implicit>=0.7.3",
     "kaggle>=2.2.6",
     "lightgbm>=4.7.0",
     "numpy>=2.5.5",
@@ -36,7 +35,7 @@ dev = [
 testpaths = ["tests"]
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]

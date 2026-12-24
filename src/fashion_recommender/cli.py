@@ -63,6 +63,51 @@ def candidate_report() -> None:
     print(f"\nDone in {time.perf_counter() - started:.0f}s")
 
 
+def rank() -> None:
+    """Train the LambdaRank model on 4 prior weeks and score it on the held-out week."""
+    from fashion_recommender import ranker
+    from fashion_recommender.config import PROJECT_ROOT
+
+    started = time.perf_counter()
+    transactions = data.load_transactions()
+    articles, customer_info = data.load_articles(), data.load_customers()
+    config = ranker.RankerConfig()
+
+    print("Building validation candidates + features...")
+    split, val = ranker.validation_frame(transactions, articles, customer_info, config)
+    print(f"  {val.height:,} candidate rows for {len(split.ground_truth):,} customers")
+    print(f"Building training set ({config.train_weeks} weeks, keeping {config.negative_rate:.0%} of negatives)...")
+    train_df = ranker.build_training_set(transactions, split.val_start, articles, customer_info, config)
+
+    customers = list(split.ground_truth)
+    rows = [("Popular (last 7 days)", baselines.predict_popular(split.train, customers)),
+            ("Repurchase + popular", baselines.predict_repurchase(split.train, customers))]
+
+    t = time.perf_counter()
+    model = ranker.train(train_df, config)
+    print(f"Trained on {train_df.height:,} rows, {len(model.feature_name_)} features "
+          f"({time.perf_counter() - t:.0f}s)\n")
+    rows.append(("LightGBM ranker", ranker.recommend(model, val)))
+
+    from fashion_recommender.candidates import oracle_map
+    print(f"{'Model':<24} {'MAP@12':>8} {'Recall@12':>10}")
+    for name, preds in rows:
+        print(f"{name:<24} {map_at_k(split.ground_truth, preds):>8.5f} "
+              f"{recall_at_k(split.ground_truth, preds):>10.4f}")
+    print(f"{'(ceiling: perfect ranker)':<24} {oracle_map(split.ground_truth, val):>8.5f}")
+
+    importance = sorted(zip(model.feature_name_, model.booster_.feature_importance("gain"), strict=True),
+                        key=lambda x: -x[1])
+    total = sum(g for _, g in importance)
+    print("\nTop features by gain:")
+    for name, gain in importance[:15]:
+        print(f"  {name:<28} {gain / total:6.1%}")
+
+    path = PROJECT_ROOT / "data" / "models" / "ranker.txt"
+    ranker.save(model, path)
+    print(f"\nSaved model to {path}. Done in {time.perf_counter() - started:.0f}s")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="fashion-recommender")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -70,6 +115,7 @@ def main() -> None:
     sub.add_parser("prepare", help="Convert raw CSVs to compact Parquet")
     sub.add_parser("evaluate", help="Score models on the held-out final week")
     sub.add_parser("candidates", help="Measure candidate recall per source and per size")
+    sub.add_parser("rank", help="Train the LightGBM ranker and score it on the held-out week")
     args = parser.parse_args()
 
     if args.command == "download":
@@ -80,3 +126,5 @@ def main() -> None:
         evaluate()
     elif args.command == "candidates":
         candidate_report()
+    elif args.command == "rank":
+        rank()

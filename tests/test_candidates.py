@@ -4,54 +4,7 @@ import pytest
 
 from fashion_recommender import candidates as cg
 
-CUTOFF = date(2020, 9, 15)
-
-
-def day(n: int) -> date:
-    """Day n of September 2020; days >= 15 are on/after the cutoff."""
-    return date(2020, 9, n)
-
-
-@pytest.fixture
-def tx():
-    import polars as pl
-
-    rows = [
-        # customer 1 (age 22): bought 100 and 101 together on day 10; 100 again on day 12
-        (10, 1, 100), (10, 1, 101), (12, 1, 100),
-        # customer 2 (age 23): same pair 100+101 on day 11, so 100 -> 101 has count 2
-        (11, 2, 100), (11, 2, 101),
-        # customer 3 (age 60): bought 102 (same product as 100) and 300
-        (13, 3, 102), (13, 3, 300), (14, 3, 300),
-        # customer 4 (age unknown) last shopped two weeks before the cutoff.
-        # Article 103 is a variant of 100 that never sells, so it should never be proposed.
-        (1, 4, 400),
-        # validation week and later: must never influence candidates
-        (15, 1, 101), (16, 2, 300), (20, 3, 999),
-    ]
-    return pl.DataFrame(
-        {"t_dat": [day(d) for d, _, _ in rows], "customer_idx": [c for _, c, _ in rows],
-         "article_id": [a for _, _, a in rows]},
-        schema={"t_dat": pl.Date, "customer_idx": pl.UInt32, "article_id": pl.Int32},
-    )
-
-
-@pytest.fixture
-def articles():
-    import polars as pl
-
-    return pl.DataFrame({
-        "article_id": [100, 101, 102, 103, 300, 400, 999],
-        "product_code": [1, 2, 1, 1, 3, 4, 9],
-    }, schema={"article_id": pl.Int32, "product_code": pl.Int32})
-
-
-@pytest.fixture
-def customer_info():
-    import polars as pl
-
-    return pl.DataFrame({"customer_idx": [1, 2, 3, 4], "age": [22.0, 23.0, 60.0, None]},
-                        schema={"customer_idx": pl.UInt32, "age": pl.Float32})
+CUTOFF = date(2020, 9, 15)   # matches the fixtures in conftest.py
 
 
 def items_for(df, customer: int) -> list[int]:
@@ -86,12 +39,6 @@ def test_trending_differs_by_age_bucket(tx, customer_info):
     assert items_for(out, 4) == items_for(out, 77)   # unknown age and unknown customer share a list
 
 
-def test_als_only_returns_target_customers_and_respects_quota(tx):
-    out = cg.collaborative_filtering(tx, CUTOFF, [1, 2], n=2, days=30, factors=4, iterations=3)
-    assert set(out.get_column("customer_idx").to_list()) <= {1, 2}
-    assert out.group_by("customer_idx").len().get_column("len").max() <= 2
-
-
 def test_combine_unions_sources_and_keeps_per_source_ranks():
     import polars as pl
 
@@ -121,7 +68,7 @@ def test_no_leakage_rows_on_or_after_cutoff_never_change_candidates(tx, articles
     import polars as pl
 
     config = cg.CandidateConfig({"repurchase": 5, "variants": 5, "bought_together": 5,
-                                 "trending": 5, "als": 5})
+                                 "trending": 5})
     customers = [1, 2, 3, 4]
 
     def run(transactions):
@@ -134,6 +81,8 @@ def test_no_leakage_rows_on_or_after_cutoff_never_change_candidates(tx, articles
         "t_dat": [CUTOFF + timedelta(days=d % 7) for d in range(50)],
         "customer_idx": [1 + d % 4 for d in range(50)],
         "article_id": [999] * 50,                       # a massive future trend
+        "price": [0.09] * 50,
+        "sales_channel_id": [2] * 50,
     }, schema=tx.schema)
     rewritten = pl.concat([tx.filter(pl.col("t_dat") < CUTOFF), future])
 

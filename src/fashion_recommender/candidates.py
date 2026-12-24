@@ -13,9 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-import numpy as np
 import polars as pl
-import scipy.sparse as sp
 
 CANDIDATE_SCHEMA = {"customer_idx": pl.UInt32, "article_id": pl.Int32, "score": pl.Float32}
 
@@ -165,56 +163,21 @@ def trending_by_age(transactions: pl.DataFrame, cutoff: date, customers: Sequenc
     return _top_n_per_customer(rows, n)
 
 
-def collaborative_filtering(transactions: pl.DataFrame, cutoff: date, customers: Sequence[int],
-                            n: int = 20, days: int = 84, factors: int = 64, iterations: int = 15,
-                            regularization: float = 0.05, seed: int = 42) -> pl.DataFrame:
-    """'Shoppers like you bought': implicit-feedback ALS matrix factorization.
-
-    Trained only on the final ``days`` before the cutoff (fashion taste drifts quickly).
-    Customers with no purchases in that window get no ALS candidates.
-    """
-    from implicit.als import AlternatingLeastSquares
-
-    window = history(transactions, cutoff, days)
-    counts = window.group_by("customer_idx", "article_id").agg(pl.len().alias("count"))
-    # implicit needs dense 0..n-1 row/column ids, so map customers and articles onto them.
-    item_index = counts.select(pl.col("article_id").unique().sort()).with_row_index("item_idx")
-    user_index = counts.select(pl.col("customer_idx").unique().sort()).with_row_index("user_idx")
-    item_ids, user_ids = item_index.get_column("article_id"), user_index.get_column("customer_idx")
-    coo = counts.join(item_index, on="article_id").join(user_index, on="customer_idx")
-    matrix = sp.csr_matrix(
-        (np.log1p(coo.get_column("count").to_numpy()).astype(np.float32),
-         (coo.get_column("user_idx").to_numpy(), coo.get_column("item_idx").to_numpy())),
-        shape=(len(user_ids), len(item_ids)),
-    )
-
-    model = AlternatingLeastSquares(factors=factors, iterations=iterations,
-                                    regularization=regularization, random_state=seed)
-    model.fit(matrix, show_progress=False)
-
-    targets = user_index.filter(pl.col("customer_idx").is_in(customers))
-    if targets.is_empty():
-        return pl.DataFrame(schema=CANDIDATE_SCHEMA)
-    user_rows = targets.get_column("user_idx").to_numpy()
-    ids, scores = model.recommend(user_rows, matrix[user_rows], N=n, filter_already_liked_items=False)
-    k = ids.shape[1]
-    rows = pl.DataFrame({
-        "customer_idx": np.repeat(targets.get_column("customer_idx").to_numpy(), k),
-        "item_idx": ids.ravel().astype(np.uint32),   # matches with_row_index's UInt32
-        "score": scores.ravel().astype(np.float32),
-    }).join(item_index, on="item_idx").drop("item_idx")
-    return _top_n_per_customer(rows, n)
-
-
 # --------------------------------------------------------------------------- combining
 
 
 @dataclass(frozen=True)
 class CandidateConfig:
-    """How many candidates each source may contribute per customer (~100 after de-duplication)."""
+    """How many candidates each source may contribute per customer (~100 after de-duplication).
+
+    Sized by measurement (`fashion-recommender candidates`): the cheap, high-yield sources
+    (trending, bought-together, variants) get the room. An ALS collaborative-filtering source
+    was tried and removed: the ranker scored the same without it (MAP@12 0.03511 vs 0.03508)
+    while it took ~40s per week to build. See the README and git history.
+    """
 
     quotas: dict[str, int] = field(default_factory=lambda: {
-        "repurchase": 30, "variants": 15, "bought_together": 20, "trending": 30, "als": 20,
+        "repurchase": 30, "variants": 20, "bought_together": 30, "trending": 50,
     })
 
     def scaled(self, factor: float) -> "CandidateConfig":
@@ -232,7 +195,6 @@ def sources(transactions: pl.DataFrame, cutoff: date, customers: Sequence[int],
         "variants": lambda n: same_product_variants(transactions, cutoff, customers, articles, n=n),
         "bought_together": lambda n: bought_together(transactions, cutoff, customers, n=n),
         "trending": lambda n: trending_by_age(transactions, cutoff, customers, customer_info, n=n),
-        "als": lambda n: collaborative_filtering(transactions, cutoff, customers, n=n),
     }
 
 
