@@ -4,6 +4,8 @@ A two-stage recommender for the [H&M Personalized Fashion Recommendations](https
 
 **Stack:** Python 3.12 · Polars · LightGBM · Optuna · FastAPI · SQLite · Docker · pytest · uv
 
+**Demo:** a video of the demo page (each customer's 12 picks, with the reason for each, next to their recent purchases) is available on request. It isn't embedded here because the product photos belong to H&M, and the dataset is licensed for non-commercial competition use only, so this repo doesn't redistribute them. To run the demo yourself, download the data with your own Kaggle account and follow [Setup](#setup).
+
 ## Approach
 
 1. **Baselines:** trending items, and each customer's own recent purchases. The real model has to beat these.
