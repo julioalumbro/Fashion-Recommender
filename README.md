@@ -41,6 +41,10 @@ uv run pytest
 | Popular (last 7 days) | 0.00875 | 0.0229 |
 | Repurchase + popular | 0.02628 | 0.0409 |
 
+1. The model works. It beats the strongest simple rule (re-recommend what you bought, then best-sellers) by 35% on MAP and catches 42% more purchases.
+2. The ranker uses its candidates reasonably well. Only 12.7% of purchases are anywhere in the ~83 candidates. Of those reachable purchases, the ranker gets 46% (5.79 ÷ 12.7) into its top 12.
+3. Candidates are the bottleneck. 87% of what people bought never reaches the ranker, so no model can recommend it. That's why a perfect ranker would only reach 0.146, and why better candidate sources (such as CLIP image similarity) are the next lever.
+4. Small differences are noise. Rerunning the same model scores up to about 0.0004 differently, so tuning's ±0.0002 changes mean "no real difference."
 Validation week: 2020-09-16 → 2020-09-22, with 68,984 customers who made a purchase. Training data: 31.5M purchases before that week.
 
 ## Stage 1: candidate generation
