@@ -19,7 +19,10 @@ A two-stage recommender for the [H&M Personalized Fashion Recommendations](https
 uv sync                                # installs Python 3.12 + dependencies
 uv run fashion-recommender download    # tabular files only (~3.5 GB), needs a Kaggle token
 uv run fashion-recommender prepare     # CSV -> compact Parquet
-uv run fashion-recommender evaluate    # score models on the held-out week
+uv run fashion-recommender evaluate    # score the baselines on the held-out week
+uv run fashion-recommender candidates  # candidate recall per source + ranking ceiling
+uv run fashion-recommender rank        # train the ranker, score the held-out week (~3 min)
+uv run fashion-recommender tune        # Optuna search; resumable, writes configs/ranker_params.json
 uv run pytest
 ```
 
@@ -65,3 +68,20 @@ Trained on 4 prior weeks (Aug 19 – Sep 15). Each week generates candidates at 
 - **Noise floor:** essentially the same model scored 0.03511 and 0.03547 in two runs, because random negative sampling picks different training rows. Differences smaller than about 0.0005 shouldn't be read as real improvements.
 - **Top features by gain:** department (16.0%), days since the customer bought this item (10.2%), repurchase score (8.8%), yesterday's sales (6.4%), days since the customer last shopped (5.7%). Recency and momentum dominate, which fits a trend-driven fashion business.
 - Validation here is the final week of the released data, not Kaggle's hidden test week, so these numbers show progress against our own baselines and aren't directly comparable to leaderboard scores.
+
+## Hyperparameter tuning: a null result
+
+A 40-trial Optuna search (TPE sampler, median pruning after the first fold) over 12 settings: learning rate, trees, leaves, regularization, row/column sampling, LambdaRank truncation, categorical smoothing, negative sampling rate, and whether to use categoricals at all.
+
+**Protocol:** tuning never sees the validation week. Each trial trains on 4 weeks and scores two earlier weeks (Sep 2 and Sep 9); the score is their mean MAP@12. The default settings ran as trial 0 for reference. The single best trial was then retrained and scored on the validation week **once**.
+
+| Settings | Tuning weeks (mean MAP@12) | Validation MAP@12 | Recall@12 |
+|---|---|---|---|
+| Default (300 trees, 63 leaves) | 0.03369 | 0.03547 | 5.79% |
+| Tuned (150 trees, 196 leaves) | 0.03389 | 0.03531 | 5.81% |
+
+- **No measurable accuracy gain.** The tuned settings gained +0.0002 on the tuning weeks and lost 0.0002 on validation, both within the ~0.0005 noise floor. Once the sampler had learned the space, all 22 completed trials from trial 11 on scored between 0.03360 and 0.03389, a spread no bigger than the noise: very different settings all score about the same, so the ranker has plateaued.
+- **The tuned settings are kept anyway, for speed.** They match the default's accuracy with half the trees, which roughly halves scoring time. `rank` loads them from `configs/ranker_params.json` (delete the file to go back to the defaults).
+- **What mattered most** (Optuna importance): number of trees (23%, fewer was better), categorical group size (17%), column sampling (17%), LambdaRank truncation level (11%).
+- **Where the headroom is:** candidates, not the model. Only 12.7% of real purchases reach the candidate list, and a perfect ranker over today's candidates would score 0.146, four times the current model. Better candidate sources and features are the next lever.
+- **Engineering notes:** the study is stored in SQLite and resumes after an interruption (unfinished trials are marked failed, the sampler seed is offset so a resumed run doesn't repeat trials). `tune` keeps Windows awake for the whole run: the first attempt lost 6 hours to Modern Standby.

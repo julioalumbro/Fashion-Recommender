@@ -1,4 +1,4 @@
-"""Command line: `uv run fashion-recommender {download,prepare,evaluate,candidates}`."""
+"""Command line: `uv run fashion-recommender {download,prepare,evaluate,candidates,rank,tune}`."""
 
 import argparse
 import time
@@ -71,7 +71,9 @@ def rank() -> None:
     started = time.perf_counter()
     transactions = data.load_transactions()
     articles, customer_info = data.load_articles(), data.load_customers()
-    config = ranker.RankerConfig()
+    config = ranker.RankerConfig.tuned()
+    source = f"tuned settings from {ranker.TUNED_PARAMS}" if ranker.TUNED_PARAMS.exists() else "default settings"
+    print(f"Using {source}")
 
     print("Building validation candidates + features...")
     split, val = ranker.validation_frame(transactions, articles, customer_info, config)
@@ -108,6 +110,75 @@ def rank() -> None:
     print(f"\nSaved model to {path}. Done in {time.perf_counter() - started:.0f}s")
 
 
+def keep_awake() -> None:
+    """Ask Windows not to idle-sleep while this process runs (no settings change; ends with the process).
+
+    Keeps the display on too: on Modern Standby laptops the system drops into standby once the screen
+    turns off, and ES_SYSTEM_REQUIRED alone doesn't stop that (the first overnight run lost ~6 hours).
+    Closing the lid still sleeps the machine.
+    """
+    import ctypes
+    import sys
+
+    if sys.platform == "win32":
+        es_continuous, es_system_required, es_display_required = 0x80000000, 0x00000001, 0x00000002
+        ctypes.windll.kernel32.SetThreadExecutionState(es_continuous | es_system_required | es_display_required)
+
+
+def tune(n_trials: int, timeout_min: float) -> None:
+    """Optuna search on two tuning weeks, then one final score on the untouched validation week."""
+    import optuna
+
+    keep_awake()
+
+    from fashion_recommender import ranker, tuning
+    from fashion_recommender.evaluation import time_split
+
+    started = time.perf_counter()
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    transactions = data.load_transactions()
+    articles, customer_info = data.load_articles(), data.load_customers()
+    base = ranker.RankerConfig()
+    val_start = time_split(transactions).val_start
+
+    print(f"Tuning folds scored on {', '.join(map(str, tuning.fold_weeks(val_start)))} "
+          f"(validation week {val_start} is never used)")
+    folds = tuning.load_folds(transactions, val_start, articles, customer_info, base)
+
+    def progress(study, trial):
+        state = "pruned" if trial.state == optuna.trial.TrialState.PRUNED else f"{trial.value:.5f}"
+        print(f"  trial {trial.number:>3}: {state:>8}   best {study.best_value:.5f}   "
+              f"({(time.perf_counter() - started) / 60:.0f} min)", flush=True)
+
+    study = tuning.run(folds, n_trials, base, storage=tuning.TUNING_DIR / "optuna.db",
+                       timeout_s=timeout_min * 60, callbacks=[progress])
+
+    states = optuna.trial.TrialState
+    complete = study.get_trials(states=[states.COMPLETE])
+    pruned = study.get_trials(states=[states.PRUNED])
+    reference = study.trials[0].value
+    print(f"\n{len(complete)} complete trials, {len(pruned)} pruned")
+    print(f"Tuning score (mean MAP@12 over 2 weeks): default {reference:.5f} -> best {study.best_value:.5f}")
+    print("\nMost influential settings:")
+    for name, weight in list(optuna.importance.get_param_importances(study).items())[:6]:
+        print(f"  {name:<28} {weight:6.1%}")
+    print("\nBest settings:")
+    for name, value in study.best_params.items():
+        print(f"  {name:<28} {value}")
+
+    best = tuning.best_config(study, base)
+    tuning.save_params(best, study)
+    print(f"\nSaved to {ranker.TUNED_PARAMS}")
+
+    print("\nFinal check: retrain with the best settings, score the validation week once...")
+    split, val = ranker.validation_frame(transactions, articles, customer_info, best)
+    model = ranker.train(ranker.build_training_set(transactions, val_start, articles, customer_info, best), best)
+    preds = ranker.recommend(model, val)
+    print(f"Validation MAP@12 (tuned): {map_at_k(split.ground_truth, preds):.5f}   "
+          f"Recall@12: {recall_at_k(split.ground_truth, preds):.4f}")
+    print(f"Done in {(time.perf_counter() - started) / 60:.0f} min")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="fashion-recommender")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -116,6 +187,9 @@ def main() -> None:
     sub.add_parser("evaluate", help="Score models on the held-out final week")
     sub.add_parser("candidates", help="Measure candidate recall per source and per size")
     sub.add_parser("rank", help="Train the LightGBM ranker and score it on the held-out week")
+    tune_cmd = sub.add_parser("tune", help="Optuna search on two tuning weeks, then a final validation score")
+    tune_cmd.add_argument("--trials", type=int, default=40)
+    tune_cmd.add_argument("--timeout-min", type=float, default=120)
     args = parser.parse_args()
 
     if args.command == "download":
@@ -128,3 +202,5 @@ def main() -> None:
         candidate_report()
     elif args.command == "rank":
         rank()
+    elif args.command == "tune":
+        tune(args.trials, args.timeout_min)

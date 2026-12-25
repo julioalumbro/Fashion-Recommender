@@ -11,6 +11,7 @@ dependencies = [
     "kaggle>=2.2.6",
     "lightgbm>=4.7.0",
     "numpy>=2.5.5",
+    "optuna>=5.1.0",
     "polars>=2.2.0",
     "pyarrow>=27.0.0",
     "scikit-learn>=1.10.0",

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date
 
 import pytest
 
@@ -34,40 +34,6 @@ def test_downsampling_keeps_every_positive_and_drops_lists_without_one(tx, artic
     assert sampled["label"].sum() == full["label"].sum()
     assert sampled.height < full.height
     assert set(sampled.get_column("customer_idx").to_list()) == {1}   # 2 and 3 had no hit
-
-
-@pytest.fixture
-def market():
-    """Synthetic shop: 60 customers, 30 items, 4 weeks. Customers rebuy their favorites, so
-    there is real signal for the ranker to learn."""
-    import numpy as np
-    import polars as pl
-
-    rng = np.random.default_rng(0)
-    start = date(2020, 8, 1)
-    rows = []
-    for cust in range(1, 61):
-        favorites = rng.choice(30, size=3, replace=False) + 1000
-        for _ in range(12):
-            item = rng.choice(favorites) if rng.random() < 0.7 else rng.integers(1000, 1030)
-            rows.append((start + timedelta(days=int(rng.integers(0, 28))), cust, int(item)))
-    tx = pl.DataFrame({"t_dat": [r[0] for r in rows], "customer_idx": [r[1] for r in rows],
-                       "article_id": [r[2] for r in rows], "price": [0.02] * len(rows),
-                       "sales_channel_id": [1] * len(rows)},
-                      schema={"t_dat": pl.Date, "customer_idx": pl.UInt32, "article_id": pl.Int32,
-                              "price": pl.Float32, "sales_channel_id": pl.UInt8})
-    ids = list(range(1000, 1030))
-    articles = pl.DataFrame({"article_id": ids, "product_code": [i // 3 for i in ids]},
-                            schema={"article_id": pl.Int32, "product_code": pl.Int32})
-    from fashion_recommender.features import ARTICLE_CATEGORICALS
-    articles = articles.with_columns([pl.Series(c, [f"{c}-{i % 3}" for i in ids]) for c in ARTICLE_CATEGORICALS])
-    customers = pl.DataFrame({"customer_idx": list(range(1, 61)), "age": [20.0 + i % 40 for i in range(60)],
-                              "FN": [0] * 60, "Active": [0] * 60, "club_member_status": ["ACTIVE"] * 60,
-                              "fashion_news_frequency": ["NONE"] * 60},
-                             schema={"customer_idx": pl.UInt32, "age": pl.Float32, "FN": pl.UInt8,
-                                     "Active": pl.UInt8, "club_member_status": pl.String,
-                                     "fashion_news_frequency": pl.String})
-    return tx, articles, customers, start + timedelta(days=21)   # last week = validation
 
 
 def test_train_and_recommend_end_to_end(market, config):

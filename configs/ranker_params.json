@@ -1,0 +1,18 @@
+{
+  "negative_rate": 0.26588970850344157,
+  "use_categoricals": true,
+  "lgb_params": {
+    "learning_rate": 0.049404268027089436,
+    "n_estimators": 150,
+    "num_leaves": 196,
+    "min_child_samples": 69,
+    "subsample": 0.7862995101768463,
+    "colsample_bytree": 0.834062998097249,
+    "reg_lambda": 0.19824399115960886,
+    "lambdarank_truncation_level": 16,
+    "cat_smooth": 60.89950075364415,
+    "min_data_per_group": 176
+  },
+  "tuning_score_mean_map12": 0.03389418490991204,
+  "trials": 41
+}
