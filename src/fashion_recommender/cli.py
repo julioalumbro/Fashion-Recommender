@@ -1,4 +1,4 @@
-"""Command line: `uv run fashion-recommender {download,prepare,evaluate,candidates,rank,tune}`."""
+"""Command line: `uv run fashion-recommender {download,prepare,evaluate,candidates,rank,tune,batch,images,serve}`."""
 
 import argparse
 import time
@@ -179,6 +179,48 @@ def tune(n_trials: int, timeout_min: float) -> None:
     print(f"Done in {(time.perf_counter() - started) / 60:.0f} min")
 
 
+def batch(chunk_size: int, n_demo: int) -> None:
+    """Retrain on the latest weeks, precompute every customer's 12 picks, and write the serving database."""
+    keep_awake()
+    from fashion_recommender import batch as bt
+    from fashion_recommender import ranker
+
+    started = time.perf_counter()
+    transactions = data.load_transactions()
+    articles, customer_info = data.load_articles(), data.load_customers()
+    config = ranker.RankerConfig.tuned()
+    settings = "tuned" if ranker.TUNED_PARAMS.exists() else "default"
+    print(f"Using {settings} settings")
+    result = bt.run(transactions, articles, customer_info, config, chunk_size=chunk_size)
+    demo = bt.pick_demo_customers(transactions, result.active, n_demo)
+    print(f"Writing {bt.DB_PATH} ({result.personalized.height:,} ranked picks, {len(demo)} demo customers)...")
+    t = time.perf_counter()
+    bt.write(result, transactions, articles, customer_info, demo=demo,
+             meta={"settings": settings, "n_estimators": str(config.lgb_params["n_estimators"])})
+    print(f"  written in {time.perf_counter() - t:.0f}s, {bt.DB_PATH.stat().st_size / 1e6:,.0f} MB")
+    print(f"Done in {(time.perf_counter() - started) / 60:.1f} min")
+
+
+def fetch_images() -> None:
+    """Thumbnails for every item a demo customer's page can show, from the full competition archive."""
+    from fashion_recommender import images
+
+    if not images.ARCHIVE.exists():
+        print(f"Downloading the full competition archive (~29 GB) to {images.ARCHIVE}...")
+    archive = images.download_archive()
+    ids = images.demo_article_ids()
+    extracted, absent = images.extract(ids, archive)
+    print(f"{len(ids):,} photos needed: {extracted:,} extracted, {absent:,} not in the dataset "
+          f"(shown as placeholders). Photos in {images.IMAGES_DIR}")
+
+
+def serve(host: str, port: int) -> None:
+    import uvicorn
+
+    print(f"Open http://{host}:{port}")
+    uvicorn.run("fashion_recommender.api:app", host=host, port=port)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="fashion-recommender")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -190,6 +232,13 @@ def main() -> None:
     tune_cmd = sub.add_parser("tune", help="Optuna search on two tuning weeks, then a final validation score")
     tune_cmd.add_argument("--trials", type=int, default=40)
     tune_cmd.add_argument("--timeout-min", type=float, default=120)
+    batch_cmd = sub.add_parser("batch", help="Precompute next week's recommendations into SQLite for the API")
+    batch_cmd.add_argument("--chunk-size", type=int, default=100_000, help="customers scored per chunk")
+    batch_cmd.add_argument("--demo-customers", type=int, default=200, help="customers to fetch photos for")
+    sub.add_parser("images", help="Photo thumbnails for the demo customers (downloads the ~29 GB archive once)")
+    serve_cmd = sub.add_parser("serve", help="Run the API + demo page locally")
+    serve_cmd.add_argument("--host", default="127.0.0.1")
+    serve_cmd.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
 
     if args.command == "download":
@@ -204,3 +253,9 @@ def main() -> None:
         rank()
     elif args.command == "tune":
         tune(args.trials, args.timeout_min)
+    elif args.command == "batch":
+        batch(args.chunk_size, args.demo_customers)
+    elif args.command == "images":
+        fetch_images()
+    elif args.command == "serve":
+        serve(args.host, args.port)

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Customer {{ c.customer_id[:10] }}… · Fashion Recommender{% endblock %}
+{% block content %}
+  <h1>Picked for the week of {{ meta.cutoff }}</h1>
+  <p class="sub">
+    Customer <code title="{{ c.customer_id }}">{{ c.customer_id[:16] }}…</code>
+    · age {{ c.age|int if c.age is not none else "unknown" }}
+    · {% if c.personalized %}ranked by the model from this customer's history{% else %}no purchases in the last 26 weeks, so this is what's trending for their age group ({{ c.age_group }}){% endif %}
+  </p>
+  <div class="grid">
+    {% for item in c.recommendations %}{% with rank = loop.index %}{% include "_card.html" %}{% endwith %}{% endfor %}
+  </div>
+
+  <h2>Recent purchases</h2>
+  <p class="sub">The {{ c.recent_purchases|length }} most recent distinct items this customer bought, newest first.</p>
+  {% if c.recent_purchases %}
+  <div class="grid">
+    {% for item in c.recent_purchases %}{% with rank = none %}{% include "_card.html" %}{% endwith %}{% endfor %}
+  </div>
+  {% else %}<div class="note">No purchase history.</div>{% endif %}
+{% endblock %}

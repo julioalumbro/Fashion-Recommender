@@ -2,14 +2,15 @@
 
 A two-stage recommender for the [H&M Personalized Fashion Recommendations](https://www.kaggle.com/competitions/h-and-m-personalized-fashion-recommendations) dataset: 31M real purchases from 1.4M customers. Given a customer's history, it predicts the 12 items they're most likely to buy next week.
 
-**Stack:** Python 3.12 · Polars · LightGBM · pytest · uv
+**Stack:** Python 3.12 · Polars · LightGBM · Optuna · FastAPI · SQLite · Docker · pytest · uv
 
 ## Approach
 
 1. **Baselines:** trending items, and each customer's own recent purchases. The real model has to beat these.
 2. **Candidate generation:** about 83 plausible items per customer from four sources (repurchases, other colors of bought products, items bought together, trending by age).
 3. **Ranking:** a LightGBM LambdaRank model reorders the candidates using 47 customer, item and customer-item features.
-4. **v2:** CLIP image embeddings for visual similarity.
+4. **Serving:** a batch job precomputes every customer's picks; a FastAPI app in Docker looks them up.
+5. **v2:** CLIP image embeddings for visual similarity.
 
 **Evaluation:** a strictly time-based split. Train on everything before the final week, predict that week, and score with MAP@12 (the competition metric) plus Recall@12. A random split would leak future purchases into training.
 
@@ -23,6 +24,9 @@ uv run fashion-recommender evaluate    # score the baselines on the held-out wee
 uv run fashion-recommender candidates  # candidate recall per source + ranking ceiling
 uv run fashion-recommender rank        # train the ranker, score the held-out week (~3 min)
 uv run fashion-recommender tune        # Optuna search; resumable, writes configs/ranker_params.json
+uv run fashion-recommender batch       # precompute every customer's 12 picks into SQLite (~20 min)
+uv run fashion-recommender images      # thumbnails for the 200 demo customers (downloads the ~29 GB archive once)
+docker compose up                      # demo page + API at http://localhost:8000
 uv run pytest
 ```
 
@@ -85,3 +89,34 @@ A 40-trial Optuna search (TPE sampler, median pruning after the first fold) over
 - **What mattered most** (Optuna importance): number of trees (23%, fewer was better), categorical group size (17%), column sampling (17%), LambdaRank truncation level (11%).
 - **Where the headroom is:** candidates, not the model. Only 12.7% of real purchases reach the candidate list, and a perfect ranker over today's candidates would score 0.146, four times the current model. Better candidate sources and features are the next lever.
 - **Engineering notes:** the study is stored in SQLite and resumes after an interruption (unfinished trials are marked failed, the sampler seed is offset so a resumed run doesn't repeat trials). `tune` keeps Windows awake for the whole run: the first attempt lost 6 hours to Modern Standby.
+
+## Serving: precomputed recommendations
+
+The model doesn't run at request time. It's the usual pattern for this kind of recommender: a batch job does all the heavy work, and the website only does an indexed lookup.
+
+```
+transactions ──► batch job (Polars + LightGBM, ~20 min) ──► recommendations.db (SQLite) ──► FastAPI in Docker ──► page / JSON
+```
+
+**Batch job** (`fashion-recommender batch`):
+1. Retrains the ranker with the tuned settings on the 4 most recent weeks, so it has seen everything up to the end of the data (Sep 22, 2020).
+2. Ranks every customer active in the last 26 weeks (744,034 customers, about 83 candidates each) in chunks of 100k to bound memory. Each chunk takes about 2.5 minutes, 20 minutes in all. A test checks that chunking doesn't change the results.
+3. Gives the other 628k customers (lapsed or never bought) their age group's trending list. Their only candidates would be that same list, so ranking them would cost half the compute for nothing.
+4. Writes one SQLite file (785 MB: 8.9M ranked picks, recent purchases, catalog text). It's built under a temporary name and renamed when complete, so the API never reads a half-written file.
+
+Each pick keeps the candidate source that best explains it, and the page shows it: "You've bought this before," "Another colour of something you bought," "Often bought with your recent purchases," "Trending in your age group." Of the 8.9M picks, 64% come from trending, 14% are repurchases, 13% other colours, and 10% bought-together.
+
+**API** (`src/fashion_recommender/api.py`):
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/customers/{id}/recommendations` | 12 picks with product details and reason (404 for an unknown id) |
+| `GET /customers/{id}` | demo page: the picks next to the customer's recent purchases |
+| `GET /customers/random` | a random demo customer |
+| `GET /health` | which week is being served and when it was built (503 if the database is missing) |
+| `GET /docs` | interactive OpenAPI docs |
+
+- **Latency:** 24 ms median and 41 ms p95 over 300 random customers, through Docker Desktop's port forwarding on a laptop.
+- **Read-only:** the database is opened in SQLite's read-only mode and mounted read-only into the container.
+- **Small image (275 MB):** it installs only the `serve` dependency group (FastAPI, Uvicorn, Jinja2) from `uv.lock` with hashes, with no Polars or LightGBM, and runs as a non-root user with a health check.
+- **Data stays local:** the database and photos are mounted at runtime, never baked into the image or committed. The H&M data is licensed for non-commercial competition use, so the demo runs locally and isn't hosted publicly. Only the photos the 200 demo customers' pages can show (about 2,300) are pulled from the archive and shrunk to thumbnails. Per-file API downloads were tried first, but Kaggle's per-file quota ran out after about 300 photos, and it then answered "404 not found" for photos that exist. So the archive is downloaded once and kept for the CLIP work.

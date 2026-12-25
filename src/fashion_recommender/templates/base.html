@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Fashion Recommender{% endblock %}</title>
+  <style>
+    :root { --ink: #1d1b19; --muted: #6f6a64; --line: #e4dfd8; --paper: #faf8f5; --card: #fff; --accent: #b23a2b; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--paper); }
+    header { border-bottom: 1px solid var(--line); background: var(--card); }
+    .bar { max-width: 1180px; margin: 0 auto; padding: 14px 24px; display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .brand { font-weight: 700; letter-spacing: .02em; color: var(--ink); text-decoration: none; }
+    .brand span { color: var(--accent); }
+    form.lookup { display: flex; gap: 8px; }
+    input[type=text] { width: 320px; max-width: 60vw; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 13px; }
+    .btn { display: inline-block; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--ink); background: var(--ink); color: #fff; text-decoration: none; font: inherit; font-size: 14px; cursor: pointer; }
+    .btn.ghost { background: transparent; color: var(--ink); }
+    main { max-width: 1180px; margin: 0 auto; padding: 28px 24px 56px; }
+    h1 { font-size: 26px; margin: 0 0 6px; }
+    h2 { font-size: 18px; margin: 36px 0 4px; }
+    .sub { color: var(--muted); margin: 0 0 18px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 18px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+    .card img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; background: #eeeae4; display: block; }
+    .card .body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 3px; }
+    .name { font-weight: 600; font-size: 14px; }
+    .meta { color: var(--muted); font-size: 12.5px; }
+    .tag { align-self: flex-start; margin-top: 4px; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: #f3ece4; color: #6b4e33; }
+    .tag.repurchase { background: #e7efe6; color: #2f5a2c; }
+    .tag.variants { background: #e8ecf5; color: #34477a; }
+    .tag.bought_together { background: #f4e8ef; color: #7a3459; }
+    .rank { position: absolute; top: 8px; left: 8px; background: rgba(255,255,255,.92); border-radius: 999px; font-size: 12px; font-weight: 700; padding: 1px 8px; }
+    .pic { position: relative; }
+    .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; color: var(--muted); font-size: 14px; }
+    .ids { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; font: 12px ui-monospace, Consolas, monospace; }
+    .ids a { color: var(--ink); }
+    code { font: 12.5px ui-monospace, Consolas, monospace; }
+    footer { color: var(--muted); font-size: 12.5px; max-width: 1180px; margin: 0 auto; padding: 0 24px 32px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <a class="brand" href="/">Fashion <span>Recommender</span></a>
+      <form class="lookup" action="/customers" method="get">
+        <input type="text" name="customer_id" placeholder="Customer ID" aria-label="Customer ID">
+        <button class="btn" type="submit">Look up</button>
+        <a class="btn ghost" href="/customers/random">Random customer</a>
+      </form>
+    </div>
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+  <footer>Two-stage recommender (candidate generation + LightGBM LambdaRank) on the H&amp;M Personalized Fashion
+    Recommendations dataset. Non-commercial demo; product data and photos belong to H&amp;M.
+    <a href="/docs">API docs</a></footer>
+</body>
+</html>

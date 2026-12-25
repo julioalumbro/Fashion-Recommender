@@ -12,6 +12,7 @@ dependencies = [
     "lightgbm>=4.7.0",
     "numpy>=2.5.5",
     "optuna>=5.1.0",
+    "pillow>=13.0.0",
     "polars>=2.2.0",
     "pyarrow>=27.0.0",
     "scikit-learn>=1.10.0",
@@ -27,10 +28,21 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.2",
     "ipykernel>=7.4.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
 ]
+serve = [
+    "fastapi>=0.168.4",
+    "jinja2>=3.1.6",
+    "uvicorn>=0.58.0",
+]
+
+[tool.uv]
+# The API's dependencies live in their own group so the Docker image installs only those
+# (no Polars/LightGBM); locally, `uv sync` installs everything.
+default-groups = ["dev", "serve"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

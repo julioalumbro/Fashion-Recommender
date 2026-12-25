@@ -1,0 +1,9 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      # Built by `uv run fashion-recommender batch` and `... images`; read-only inside the container.
+      - ./data/serving:/data:ro
+    restart: unless-stopped

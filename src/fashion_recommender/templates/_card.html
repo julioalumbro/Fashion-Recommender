@@ -1,0 +1,13 @@
+<div class="card">
+  <div class="pic">
+    <img src="/images/{{ item.article_id }}.jpg" alt="{{ item.prod_name }}" loading="lazy">
+    {% if rank %}<span class="rank">{{ rank }}</span>{% endif %}
+  </div>
+  <div class="body">
+    <div class="name">{{ item.prod_name }}</div>
+    <div class="meta">{{ item.product_type_name }} · {{ item.colour_group_name }}</div>
+    <div class="meta">{{ item.department_name }}</div>
+    {% if item.reason_text %}<span class="tag {{ item.reason }}">{{ item.reason_text }}</span>{% endif %}
+    {% if item.bought_on %}<div class="meta">Bought {{ item.bought_on }}</div>{% endif %}
+  </div>
+</div>

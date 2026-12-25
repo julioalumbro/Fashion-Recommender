@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Next week's picks for every H&amp;M customer</h1>
+  <p class="sub">Each customer gets 12 items they're likely to buy in the week after the data ends{% if meta.cutoff %} ({{ meta.cutoff }}){% endif %}.</p>
+
+  <div class="note">
+    A nightly-style batch job generates ~80 candidates per active customer (repurchases, other colours of things
+    they bought, items bought together, and what's trending for their age group), scores them with a LightGBM
+    LambdaRank model, and stores the top 12 in SQLite. This page only does an indexed lookup.
+    {% if meta.personalized_customers %}{{ "{:,}".format(meta.personalized_customers|int) }} customers active in the last 26 weeks get model-ranked picks; the rest get their age group's trending list.{% endif %}
+  </div>
+
+  {% if demo %}
+  <h2>Try a customer</h2>
+  <p class="sub">Customers with photos downloaded for this demo. Or press <a href="/customers/random">Random customer</a>.</p>
+  <div class="ids">
+    {% for cid in demo %}<a href="/customers/{{ cid }}">{{ cid[:24] }}…</a>{% endfor %}
+  </div>
+  {% else %}
+  <h2>Not built yet</h2>
+  <div class="note">Run <code>uv run fashion-recommender batch</code> to build the recommendations database.</div>
+  {% endif %}
+{% endblock %}

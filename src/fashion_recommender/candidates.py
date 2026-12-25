@@ -139,14 +139,11 @@ def age_bucket(age: pl.Expr) -> pl.Expr:
     )
 
 
-def trending_by_age(transactions: pl.DataFrame, cutoff: date, customers: Sequence[int],
-                    customer_info: pl.DataFrame, n: int = 30, days: int = 7) -> pl.DataFrame:
-    """Best-sellers of the final week among customers in the same age bucket.
-
-    The only source that covers brand-new and lapsed customers. Score = bucket sales count.
-    """
+def trending_lists(transactions: pl.DataFrame, cutoff: date, customer_info: pl.DataFrame,
+                   n: int = 30, days: int = 7) -> pl.DataFrame:
+    """Each age bucket's ``n`` best-sellers over the final ``days``: (bucket, article_id, score)."""
     ages = customer_info.select("customer_idx", age_bucket(pl.col("age")).alias("bucket"))
-    top = (
+    return (
         history(transactions, cutoff, days)
         .join(ages, on="customer_idx")
         .group_by("bucket", "article_id")
@@ -155,6 +152,16 @@ def trending_by_age(transactions: pl.DataFrame, cutoff: date, customers: Sequenc
         .group_by("bucket", maintain_order=True)
         .head(n)
     )
+
+
+def trending_by_age(transactions: pl.DataFrame, cutoff: date, customers: Sequence[int],
+                    customer_info: pl.DataFrame, n: int = 30, days: int = 7) -> pl.DataFrame:
+    """Best-sellers of the final week among customers in the same age bucket.
+
+    The only source that covers brand-new and lapsed customers. Score = bucket sales count.
+    """
+    ages = customer_info.select("customer_idx", age_bucket(pl.col("age")).alias("bucket"))
+    top = trending_lists(transactions, cutoff, customer_info, n, days)
     targets = ages.filter(pl.col("customer_idx").is_in(customers))
     # Customers missing from the customer table get the overall-unknown bucket's list.
     missing = pl.DataFrame({"customer_idx": customers}, schema={"customer_idx": pl.UInt32}) \
